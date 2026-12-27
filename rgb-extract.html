@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>RGB抽出</title>
+<style>
+  :root{
+    --bg:#fff; --fg:#111; --line:#999; --line2:#ccc;
+    --hover:#eee; --sel:#cfe0ff; --check1:#fff; --check2:#ddd;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#161616; --fg:#eee; --line:#777; --line2:#444;
+      --hover:#2a2a2a; --sel:#2b4470; --check1:#333; --check2:#222;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font-family:sans-serif; font-size:15px;
+    padding:10px 10px max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  button,select,input{min-height:36px;font:inherit;color:inherit;background:var(--bg)}
+  button,select{border:1px solid var(--line);padding:5px 12px;cursor:pointer}
+  button:hover{background:var(--hover)}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+  #bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+  #info{font-size:14px}
+  #progress{font-size:14px}
+  #layout{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+  #layout.loaded{grid-template-columns:minmax(0,1.25fr) minmax(320px,1fr)}
+  @media (max-width:760px){
+    #layout.loaded{grid-template-columns:1fr}
+  }
+  #left{position:sticky;top:10px}
+  @media (max-width:760px){ #left{position:static} }
+  #dropBox{
+    border:2px dashed var(--line);min-height:260px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;font-size:18px;
+    text-align:center;padding:20px;user-select:none;
+  }
+  #dropBox.over,#canvasWrap.over{outline:3px solid var(--sel);outline-offset:-3px}
+  #canvasWrap{
+    overflow:auto;max-height:78vh;border:1px solid var(--line2);
+    background:repeating-conic-gradient(var(--check1) 0 25%,var(--check2) 0 50%) 0 0/16px 16px;
+  }
+  #cv{display:block;width:100%;height:auto;cursor:crosshair}
+  #pickBar{
+    display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;
+  }
+  .swatch{
+    width:26px;height:26px;border:1px solid var(--line);flex:none;
+    background:repeating-conic-gradient(#fff 0 25%,#ccc 0 50%) 0 0/10px 10px;
+  }
+  .swatch i{display:block;width:100%;height:100%}
+  #search{width:100%;border:1px solid var(--line);padding:5px 10px;margin-bottom:6px}
+  .thead,.row{
+    display:grid;grid-template-columns:36px minmax(110px,1fr) auto 72px;
+    gap:8px;align-items:center;padding:0 8px;
+  }
+  .thead{height:32px;border:1px solid var(--line2);border-bottom:none;font-size:13px}
+  .thead .num,.row .num{text-align:right}
+  #tableWrap{
+    overflow-y:auto;height:min(72vh,760px);min-height:280px;
+    border:1px solid var(--line2);position:relative;
+  }
+  @media (max-width:760px){ #tableWrap{height:55vh} }
+  #spacer{position:relative;width:100%}
+  .row{
+    position:absolute;left:0;width:100%;height:36px;cursor:pointer;
+    border-bottom:1px solid var(--line2);background:var(--bg);
+  }
+  .row:hover{background:var(--hover)}
+  .row.sel{background:var(--sel)}
+  .row .swatch{width:24px;height:24px}
+  [hidden]{display:none !important}
+</style>
+</head>
+<body>
+
+<div id="bar">
+  <button id="openBtn" type="button">画像を開く</button>
+  <span id="info"></span>
+  <label id="zoomLabel" hidden>表示
+    <select id="zoom">
+      <option value="fit" selected>画面に合わせる</option>
+      <option value="1">100%</option>
+      <option value="2">200%</option>
+      <option value="4">400%</option>
+      <option value="8">800%</option>
+    </select>
+  </label>
+  <button id="showAll" type="button" hidden>全色表示</button>
+  <span id="progress" class="mono"></span>
+</div>
+<input id="file" type="file" accept="image/*" hidden>
+
+<main id="layout">
+  <section id="left">
+    <div id="dropBox" role="button" tabindex="0">画像を置く</div>
+    <div id="canvasWrap" hidden><canvas id="cv"></canvas></div>
+    <div id="pickBar" hidden>
+      <span>色</span>
+      <span class="swatch"><i id="pickSw"></i></span>
+      <span id="pickRgb" class="mono"></span>
+      <span id="pickCount"></span>
+      <button id="pickOnly" type="button">この色だけ</button>
+      <button id="pickCopy" type="button">コピー</button>
+    </div>
+  </section>
+
+  <section id="right" hidden>
+    <input id="search" type="search" placeholder="RGB検索" autocomplete="off">
+    <div class="thead">
+      <span>色</span><span>RGB</span><span class="num">ピクセル数</span><span class="num">割合</span>
+    </div>
+    <div id="tableWrap"><div id="spacer"></div></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+var $ = function(id){ return document.getElementById(id); };
+var ROW_H = 36;
+var CHUNK_PX = 262144;
+
+var imgW = 0, imgH = 0;
+var origData = null;      // ImageData（元画像）
+var workData = null;      // ImageData（白黒＋1色表示用）
+var colors = [];          // {key,r,g,b,a,count,s} 多い順
+var colorByKey = new Map();
+var filtered = [];
+var isolatedKey = null;   // この色だけ表示中
+var pickedKey = null;     // スポイト／表で選んだ色
+var loadToken = 0;
+var renderToken = 0;
+var pool = [];
+
+function pack(r,g,b,a){ return ((a<<24)|(r<<16)|(g<<8)|b) >>> 0; }
+function unpack(key){
+  return { r:(key>>>16)&255, g:(key>>>8)&255, b:key&255, a:(key>>>24)&255 };
+}
+function rgbStr(c){
+  return c.a === 255 ? c.r+","+c.g+","+c.b
+                     : c.r+","+c.g+","+c.b+","+c.a;
+}
+function fmt(n){ return n.toLocaleString("ja-JP"); }
+function nextFrame(){ return new Promise(function(res){ requestAnimationFrame(res); }); }
+
+/* ---------- 画像読み込み ---------- */
+
+$("openBtn").addEventListener("click", function(){ $("file").click(); });
+$("dropBox").addEventListener("click", function(){ $("file").click(); });
+$("dropBox").addEventListener("keydown", function(e){
+  if(e.key === "Enter" || e.key === " "){ e.preventDefault(); $("file").click(); }
+});
+$("file").addEventListener("change", function(){
+  if(this.files && this.files[0]) loadFile(this.files[0]);
+  this.value = "";
+});
+
+["dragenter","dragover"].forEach(function(ev){
+  document.addEventListener(ev, function(e){
+    e.preventDefault();
+    $("dropBox").classList.add("over");
+    $("canvasWrap").classList.add("over");
+  });
+});
+["dragleave","drop"].forEach(function(ev){
+  document.addEventListener(ev, function(e){
+    e.preventDefault();
+    if(ev === "dragleave" && e.relatedTarget) return;
+    $("dropBox").classList.remove("over");
+    $("canvasWrap").classList.remove("over");
+  });
+});
+document.addEventListener("drop", function(e){
+  var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if(f) loadFile(f);
+});
+document.addEventListener("paste", function(e){
+  var items = (e.clipboardData && e.clipboardData.items) || [];
+  for(var i=0;i<items.length;i++){
+    if(items[i].type.indexOf("image/") === 0){
+      var f = items[i].getAsFile();
+      if(f){ loadFile(f); return; }
+    }
+  }
+});
+
+function decode(file){
+  if(window.createImageBitmap){
+    return createImageBitmap(file, {imageOrientation:"from-image"})
+      .catch(function(){ return createImageBitmap(file); });
+  }
+  return new Promise(function(resolve, reject){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){ URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = function(){ URL.revokeObjectURL(url); reject(new Error("decode")); };
+    img.src = url;
+  });
+}
+
+function loadFile(file){
+  if(file.type && file.type.indexOf("image/") !== 0){
+    $("info").textContent = "画像ではありません";
+    return;
+  }
+  var token = ++loadToken;
+  renderToken++;
+  decode(file).then(function(bmp){
+    if(token !== loadToken) return;
+    var w = bmp.width, h = bmp.height;
+    if(!w || !h) throw new Error("size");
+    var cv = $("cv");
+    cv.width = w; cv.height = h;
+    var ctx = cv.getContext("2d", {willReadFrequently:true});
+    ctx.clearRect(0,0,w,h);
+    ctx.drawImage(bmp, 0, 0);
+    if(bmp.close) bmp.close();
+
+    imgW = w; imgH = h;
+    origData = ctx.getImageData(0,0,w,h);
+    workData = null;
+    colors = []; filtered = []; colorByKey = new Map();
+    isolatedKey = null; pickedKey = null;
+
+    $("dropBox").hidden = true;
+    $("canvasWrap").hidden = false;
+    $("right").hidden = false;
+    $("zoomLabel").hidden = false;
+    $("pickBar").hidden = true;
+    $("showAll").hidden = true;
+    $("search").value = "";
+    $("layout").classList.add("loaded");
+    $("info").textContent = file.name + "　" + fmt(w) + "×" + fmt(h);
+    applyZoom();
+    setSpacer();
+    countColors(token);
+  }).catch(function(){
+    if(token === loadToken) $("info").textContent = "読み込めませんでした";
+  });
+}
+
+/* ---------- 色を数える（少しずつ） ---------- */
+
+function countColors(token){
+  var data = origData.data;
+  var total = imgW * imgH;
+  var map = new Map();
+  var px = 0;
+  $("progress").textContent = "数え中 0%";
+
+  function step(){
+    if(token !== loadToken) return;
+    var end = Math.min(total, px + CHUNK_PX);
+    for(; px < end; px++){
+      var i = px * 4;
+      var key = pack(data[i], data[i+1], data[i+2], data[i+3]);
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    if(px < total){
+      $("progress").textContent = "数え中 " + Math.floor(px/total*100) + "%";
+      nextFrame().then(step);
+      return;
+    }
+    $("progress").textContent = "";
+    colors = [];
+    map.forEach(function(count, key){
+      var c = unpack(key);
+      c.key = key; c.count = count; c.s = rgbStr(c);
+      colors.push(c);
+      colorByKey.set(key, c);
+    });
+    colors.sort(function(x,y){ return (y.count - x.count) || (x.key - y.key); });
+    filtered = colors;
+    $("info").textContent += "　" + fmt(colors.length) + "色";
+    setSpacer();
+    renderRows();
+    if(pickedKey !== null) updatePickBar();
+  }
+  step();
+}
+
+/* ---------- 表（見えている行だけ描く） ---------- */
+
+function setSpacer(){
+  $("spacer").style.height = (filtered.length * ROW_H) + "px";
+}
+
+function makeRow(){
+  var row = document.createElement("div");
+  row.className = "row";
+  var sw = document.createElement("span");
+  sw.className = "swatch";
+  var swi = document.createElement("i");
+  sw.appendChild(swi);
+  var rgb = document.createElement("span");
+  rgb.className = "mono";
+  var cnt = document.createElement("span");
+  cnt.className = "num mono";
+  var pct = document.createElement("span");
+  pct.className = "num mono";
+  row.appendChild(sw); row.appendChild(rgb);
+  row.appendChild(cnt); row.appendChild(pct);
+  row._swi = swi; row._rgb = rgb; row._cnt = cnt; row._pct = pct;
+  return row;
+}
+
+function renderRows(){
+  var wrap = $("tableWrap");
+  var spacer = $("spacer");
+  var totalPx = imgW * imgH;
+  var start = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - 4);
+  var end = Math.min(filtered.length,
+                     Math.ceil((wrap.scrollTop + wrap.clientHeight) / ROW_H) + 4);
+  var need = Math.max(0, end - start);
+  while(pool.length < need){
+    var r = makeRow();
+    pool.push(r);
+    spacer.appendChild(r);
+  }
+  for(var i=0;i<pool.length;i++){
+    var row = pool[i];
+    if(i >= need){ row.hidden = true; continue; }
+    var c = filtered[start + i];
+    row.hidden = false;
+    row.style.top = ((start + i) * ROW_H) + "px";
+    row.dataset.key = c.key;
+    row.className = "row" + (c.key === isolatedKey ? " sel" : "");
+    row._swi.style.background =
+      "rgba(" + c.r + "," + c.g + "," + c.b + "," + (c.a/255) + ")";
+    row._rgb.textContent = c.s;
+    row._cnt.textContent = fmt(c.count);
+    var p = totalPx ? c.count / totalPx * 100 : 0;
+    row._pct.textContent = (p >= 10 ? p.toFixed(1) : p.toFixed(2)) + "%";
+  }
+}
+
+var scrollQueued = false;
+$("tableWrap").addEventListener("scroll", function(){
+  if(scrollQueued) return;
+  scrollQueued = true;
+  requestAnimationFrame(function(){ scrollQueued = false; renderRows(); });
+});
+window.addEventListener("resize", function(){ renderRows(); applyPixelated(); });
+
+$("spacer").addEventListener("click", function(e){
+  var row = e.target.closest(".row");
+  if(!row || row.hidden) return;
+  var key = Number(row.dataset.key);
+  pickedKey = key;
+  updatePickBar();
+  setIsolated(isolatedKey === key ? null : key);
+});
+
+$("search").addEventListener("input", function(){
+  var q = this.value.trim();
+  filtered = q ? colors.filter(function(c){ return c.s.indexOf(q) !== -1; })
+               : colors;
+  $("tableWrap").scrollTop = 0;
+  setSpacer();
+  renderRows();
+});
+$("search").addEventListener("keydown", function(e){
+  if(e.key === "Enter" && filtered.length){
+    pickedKey = filtered[0].key;
+    updatePickBar();
+    setIsolated(filtered[0].key);
+  }
+});
+
+/* ---------- 1色だけ表示／全色表示（少しずつ描く） ---------- */
+
+function setIsolated(key){
+  isolatedKey = key;
+  $("showAll").hidden = key === null;
+  renderRows();
+  updatePickBar();
+  if(!origData) return;
+  var token = ++renderToken;
+  var cv = $("cv");
+  var ctx = cv.getContext("2d", {willReadFrequently:true});
+
+  if(key === null){
+    ctx.putImageData(origData, 0, 0);
+    $("progress").textContent = "";
+    return;
+  }
+  if(!workData) workData = new ImageData(imgW, imgH);
+  var src = origData.data, dst = workData.data;
+  var total = imgW * imgH;
+  var px = 0;
+  var rowsPerChunk = Math.max(1, Math.floor(CHUNK_PX / imgW));
+
+  function step(){
+    if(token !== renderToken) return;
+    var y0 = Math.floor(px / imgW);
+    var end = Math.min(total, px + rowsPerChunk * imgW);
+    for(; px < end; px++){
+      var i = px * 4;
+      var r = src[i], g = src[i+1], b = src[i+2], a = src[i+3];
+      if(pack(r,g,b,a) === key){
+        dst[i] = r; dst[i+1] = g; dst[i+2] = b; dst[i+3] = a;
+      }else{
+        var gray = Math.round(r*0.299 + g*0.587 + b*0.114);
+        dst[i] = gray; dst[i+1] = gray; dst[i+2] = gray; dst[i+3] = a;
+      }
+    }
+    var y1 = Math.ceil(px / imgW);
+    ctx.putImageData(workData, 0, 0, 0, y0, imgW, y1 - y0);
+    if(px < total){
+      $("progress").textContent = "描画中 " + Math.floor(px/total*100) + "%";
+      nextFrame().then(step);
+    }else{
+      $("progress").textContent = "";
+    }
+  }
+  step();
+}
+
+$("showAll").addEventListener("click", function(){ setIsolated(null); });
+
+/* ---------- スポイト ---------- */
+
+$("cv").addEventListener("click", function(e){
+  if(!origData) return;
+  var rect = this.getBoundingClientRect();
+  var x = Math.floor((e.clientX - rect.left) / rect.width * imgW);
+  var y = Math.floor((e.clientY - rect.top) / rect.height * imgH);
+  x = Math.min(imgW - 1, Math.max(0, x));
+  y = Math.min(imgH - 1, Math.max(0, y));
+  var i = (y * imgW + x) * 4;
+  var d = origData.data;
+  pickedKey = pack(d[i], d[i+1], d[i+2], d[i+3]);
+  updatePickBar();
+});
+
+function updatePickBar(){
+  if(pickedKey === null){ $("pickBar").hidden = true; return; }
+  var c = unpack(pickedKey);
+  $("pickBar").hidden = false;
+  $("pickSw").style.background =
+    "rgba(" + c.r + "," + c.g + "," + c.b + "," + (c.a/255) + ")";
+  $("pickRgb").textContent = rgbStr(c);
+  var known = colorByKey.get(pickedKey);
+  $("pickCount").textContent = known ? fmt(known.count) + "ピクセル" : "";
+  $("pickOnly").textContent =
+    isolatedKey === pickedKey ? "解除" : "この色だけ";
+}
+
+$("pickOnly").addEventListener("click", function(){
+  if(pickedKey === null) return;
+  setIsolated(isolatedKey === pickedKey ? null : pickedKey);
+});
+
+$("pickCopy").addEventListener("click", function(){
+  if(pickedKey === null) return;
+  var text = rgbStr(unpack(pickedKey));
+  var btn = this;
+  function done(){
+    btn.textContent = "コピー済み";
+    setTimeout(function(){ btn.textContent = "コピー"; }, 1200);
+  }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
+  }else{
+    fallback();
+  }
+  function fallback(){
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try{ document.execCommand("copy"); done(); }catch(e){}
+    ta.remove();
+  }
+});
+
+/* ---------- 表示倍率 ---------- */
+
+function applyZoom(){
+  var cv = $("cv");
+  var v = $("zoom").value;
+  if(v === "fit"){
+    cv.style.width = "100%";
+  }else{
+    cv.style.width = (imgW * Number(v)) + "px";
+  }
+  applyPixelated();
+}
+function applyPixelated(){
+  var cv = $("cv");
+  if(!imgW) return;
+  var v = $("zoom").value;
+  var up = v === "fit" ? $("canvasWrap").clientWidth > imgW
+                       : Number(v) > 1;
+  cv.style.imageRendering = up ? "pixelated" : "auto";
+}
+$("zoom").addEventListener("change", applyZoom);
+</script>
+</body>
+</html>
