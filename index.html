@@ -427,10 +427,16 @@
           h: Math.max(1, Math.round(exportSize * rows / m))
         };
       }
+      // サブピクセル表示中は、1ピクセルが赤・緑・青の3つの縦縞になる。
+      // 実寸では横が3倍になり、拡大保存では同じ外寸の中で各ピクセルが3縞に分かれる。
+      function effCols() { return viewMode === "sub" ? cols * 3 : cols; }
       function updateDownloadLabels() {
-        downloadActualBtn.textContent = "PNG保存（" + cols + "×" + rows + "）";
+        var sub = viewMode === "sub" ? "・サブピクセル" : "";
+        downloadActualBtn.textContent =
+          "PNG保存（" + effCols() + "×" + rows + sub + "）";
         var d = bigDims();
-        downloadBigBtn.textContent = "PNG保存（" + d.w + "×" + d.h + "拡大）";
+        downloadBigBtn.textContent =
+          "PNG保存（" + d.w + "×" + d.h + "拡大" + sub + "）";
       }
 
       /* ---------- 入力欄の式の計算 ----------
@@ -1035,20 +1041,21 @@
       }
 
       function paintActual(changed, changedEnd) {
+        var ec = effCols();
         var count = pixelCount();
-        var feasible = cols <= ACTUAL_MAX_DIM && rows <= ACTUAL_MAX_DIM &&
-          count <= ACTUAL_MAX_PIXELS;
+        var feasible = ec <= ACTUAL_MAX_DIM && rows <= ACTUAL_MAX_DIM &&
+          ec * rows <= ACTUAL_MAX_PIXELS;
         if (!feasible) {
           actualCanvas.style.display = "none";
-          actualLabel.textContent = "実寸 " + cols + "×" + rows;
+          actualLabel.textContent = "実寸 " + ec + "×" + rows;
           return;
         }
         actualCanvas.style.display = "";
-        actualLabel.textContent = "実寸 " + cols + "×" + rows;
-        if (actualCanvas.width !== cols || actualCanvas.height !== rows) {
-          actualCanvas.width = cols;
+        actualLabel.textContent = "実寸 " + ec + "×" + rows;
+        if (actualCanvas.width !== ec || actualCanvas.height !== rows) {
+          actualCanvas.width = ec;
           actualCanvas.height = rows;
-          actualCanvas.style.width = cols + "px";
+          actualCanvas.style.width = ec + "px";
           actualCanvas.style.height = rows + "px";
           changed = null; // 大きさが変わったら全部塗る
           changedEnd = null;
@@ -1058,17 +1065,40 @@
             (typeof changedEnd !== "number" || changedEnd - changed <= 4096)) {
           var end = typeof changedEnd === "number" ? changedEnd : changed + 1;
           for (var k = changed; k < end; k++) {
-            ctx.fillStyle = rgbOf(k);
-            ctx.fillRect(k % cols, Math.floor(k / cols), 1, 1);
+            var kx = k % cols;
+            var ky = Math.floor(k / cols);
+            if (viewMode === "sub") {
+              ctx.fillStyle = "rgb(" + pix[k * 3] + ",0,0)";
+              ctx.fillRect(kx * 3, ky, 1, 1);
+              ctx.fillStyle = "rgb(0," + pix[k * 3 + 1] + ",0)";
+              ctx.fillRect(kx * 3 + 1, ky, 1, 1);
+              ctx.fillStyle = "rgb(0,0," + pix[k * 3 + 2] + ")";
+              ctx.fillRect(kx * 3 + 2, ky, 1, 1);
+            } else {
+              ctx.fillStyle = rgbOf(k);
+              ctx.fillRect(kx, ky, 1, 1);
+            }
           }
         } else {
-          var img = ctx.createImageData(cols, rows);
+          var img = ctx.createImageData(ec, rows);
           var data = img.data;
           for (var i = 0; i < count; i++) {
-            data[i * 4] = pix[i * 3];
-            data[i * 4 + 1] = pix[i * 3 + 1];
-            data[i * 4 + 2] = pix[i * 3 + 2];
-            data[i * 4 + 3] = 255;
+            var x = i % cols;
+            var y = Math.floor(i / cols);
+            if (viewMode === "sub") {
+              for (var c = 0; c < 3; c++) {
+                var o = (y * ec + x * 3 + c) * 4;
+                data[o] = 0; data[o + 1] = 0; data[o + 2] = 0;
+                data[o + c] = pix[i * 3 + c];
+                data[o + 3] = 255;
+              }
+            } else {
+              var p = (y * ec + x) * 4;
+              data[p] = pix[i * 3];
+              data[p + 1] = pix[i * 3 + 1];
+              data[p + 2] = pix[i * 3 + 2];
+              data[p + 3] = 255;
+            }
           }
           ctx.putImageData(img, 0, 0);
         }
@@ -1165,7 +1195,7 @@
         viewMode = mode;
         viewPixelBtn.setAttribute("aria-pressed", mode === "pixel" ? "true" : "false");
         viewSubBtn.setAttribute("aria-pressed", mode === "sub" ? "true" : "false");
-        drawDisplay();
+        render("all"); // 表示・実寸・保存ボタンまで表示モードにそろえる
       }
       viewPixelBtn.addEventListener("click", function () { setView("pixel"); });
       viewSubBtn.addEventListener("click", function () { setView("sub"); });
@@ -1212,18 +1242,32 @@
         canvas.height = h;
         var ctx = canvas.getContext("2d");
         try {
+          // サブピクセル表示中は、赤・緑・青の縞に分けた絵を保存する
+          var ec = effCols();
           var base = document.createElement("canvas");
-          base.width = cols;
+          base.width = ec;
           base.height = rows;
           var bctx = base.getContext("2d");
-          var img = bctx.createImageData(cols, rows);
+          var img = bctx.createImageData(ec, rows);
           var data = img.data;
           var count = pixelCount();
           for (var i = 0; i < count; i++) {
-            data[i * 4] = pix[i * 3];
-            data[i * 4 + 1] = pix[i * 3 + 1];
-            data[i * 4 + 2] = pix[i * 3 + 2];
-            data[i * 4 + 3] = 255;
+            var x = i % cols;
+            var y = Math.floor(i / cols);
+            if (viewMode === "sub") {
+              for (var c = 0; c < 3; c++) {
+                var o = (y * ec + x * 3 + c) * 4;
+                data[o] = 0; data[o + 1] = 0; data[o + 2] = 0;
+                data[o + c] = pix[i * 3 + c];
+                data[o + 3] = 255;
+              }
+            } else {
+              var p = (y * ec + x) * 4;
+              data[p] = pix[i * 3];
+              data[p + 1] = pix[i * 3 + 1];
+              data[p + 2] = pix[i * 3 + 2];
+              data[p + 3] = 255;
+            }
           }
           bctx.putImageData(img, 0, 0);
           ctx.imageSmoothingEnabled = false;
@@ -1244,11 +1288,14 @@
         }, "image/png");
       }
       downloadActualBtn.addEventListener("click", function () {
-        download(cols, rows, "manual-display-" + cols + "x" + rows + ".png");
+        var ec = effCols();
+        download(ec, rows, "manual-display-" + ec + "x" + rows +
+          (viewMode === "sub" ? "-subpixel" : "") + ".png");
       });
       downloadBigBtn.addEventListener("click", function () {
         var d = bigDims();
-        download(d.w, d.h, "manual-display-" + d.w + "x" + d.h + ".png");
+        download(d.w, d.h, "manual-display-" + d.w + "x" + d.h +
+          (viewMode === "sub" ? "-subpixel" : "") + ".png");
       });
       exportSizeInput.addEventListener("input", function () {
         var v = parsePositiveInt(exportSizeInput.value);
