@@ -50,6 +50,14 @@
     border: 1px solid GrayText; border-radius: 6px;
   }
   button:disabled { opacity: .45; cursor: default; }
+  #viewer { display: none; margin-top: 16px; text-align: center; }
+  #viewer.show { display: block; }
+  #viewer-img {
+    max-width: 100%; height: auto;
+    image-rendering: pixelated;
+    background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 0 0 / 16px 16px;
+    outline: 1px solid GrayText;
+  }
   #error { color: #c00; min-height: 1.4em; margin-top: 10px; }
   @media (prefers-color-scheme: dark) { #error { color: #f66; } }
 </style>
@@ -77,6 +85,10 @@
   </div>
 
   <div id="error" role="alert"></div>
+
+  <div id="viewer">
+    <img id="viewer-img" alt="拡大後のプレビュー" />
+  </div>
 </main>
 
 <script>
@@ -90,11 +102,14 @@ var scaledEl = document.getElementById("scaled");
 var scaleInput = document.getElementById("scale");
 var saveBtn = document.getElementById("save");
 var errorEl = document.getElementById("error");
+var viewer = document.getElementById("viewer");
+var viewerImg = document.getElementById("viewer-img");
 
 var source = null;      // ImageBitmap or HTMLImageElement, drawable
 var sourceW = 0, sourceH = 0;
 var sourceName = "image";
 var previewUrl = null;
+var viewerUrl = null;
 var loadSeq = 0;
 
 // ---------- 式の計算（evalは使わない） ----------
@@ -180,8 +195,14 @@ function update() {
   origEl.textContent = source ? fmt(sourceW) + " × " + fmt(sourceH) : "- × -";
   if (source && scale) {
     scaledEl.textContent = fmt(sourceW * scale) + " × " + fmt(sourceH * scale);
+    // 拡大後の大きさで表示する。画面幅を超える分はCSSのmax-widthで縮むが、
+    // image-rendering: pixelated なのでドットはぼやけない
+    if (viewerUrl !== previewUrl) { viewerUrl = previewUrl; viewerImg.src = previewUrl; }
+    viewerImg.style.width = (sourceW * scale) + "px";
+    viewer.classList.add("show");
   } else {
     scaledEl.textContent = "- × -";
+    viewer.classList.remove("show");
   }
   saveBtn.disabled = !(source && scale);
   if (scaleInput.value.trim() !== "" && !scale) {
