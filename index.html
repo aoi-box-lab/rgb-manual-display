@@ -133,7 +133,26 @@
         flex-wrap: wrap;
         gap: 8px;
         justify-content: center;
+        align-items: center;
         margin-top: 12px;
+      }
+      .toolbar label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 40px;
+      }
+      .toolbar input[type="text"] {
+        width: 6.5em;
+        min-height: 40px;
+        padding: 4px 6px;
+        font: inherit;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        text-align: right;
+        color: var(--text);
+        background: var(--field);
+        border: 1px solid var(--border);
+        border-radius: 4px;
       }
       button {
         min-height: 40px;
@@ -284,6 +303,10 @@
         </div>
         <div class="toolbar">
           <button type="button" id="download-actual">PNG保存（2×2）</button>
+          <label>長い辺
+            <input type="text" id="export-size" value="512" autocomplete="off" spellcheck="false" aria-label="PNG拡大保存の長い方の辺（px、上限なし。式も使える。例 256*2）" />
+            <span>px</span>
+          </label>
           <button type="button" id="download-big">PNG保存（512×512拡大）</button>
         </div>
       </section>
@@ -336,6 +359,7 @@
       var storeCols = cols;
       var storeRows = rows;
       var store = new Uint8ClampedArray(pix);
+      var exportSize = 512; // PNG拡大保存の長い方の辺（px）。上限なし
       var viewMode = "pixel"; // "pixel" | "sub"
       var gridOn = true;
       var selectedIndex = 0; // クリックで選んだピクセル
@@ -354,6 +378,7 @@
       var cellNumber = document.getElementById("cell-size-number");
       var downloadActualBtn = document.getElementById("download-actual");
       var downloadBigBtn = document.getElementById("download-big");
+      var exportSizeInput = document.getElementById("export-size");
       var selectedHexEl = document.getElementById("selected-hex");
       var selectedChannelsEl = document.getElementById("selected-channels");
 
@@ -395,8 +420,17 @@
         }
         return lines.join("\n");
       }
-      function bigScale() {
-        return Math.max(1, Math.round(512 / Math.max(cols, rows)));
+      function bigDims() {
+        var m = Math.max(cols, rows);
+        return {
+          w: Math.max(1, Math.round(exportSize * cols / m)),
+          h: Math.max(1, Math.round(exportSize * rows / m))
+        };
+      }
+      function updateDownloadLabels() {
+        downloadActualBtn.textContent = "PNG保存（" + cols + "×" + rows + "）";
+        var d = bigDims();
+        downloadBigBtn.textContent = "PNG保存（" + d.w + "×" + d.h + "拡大）";
       }
 
       /* ---------- 入力欄の式の計算 ----------
@@ -1072,11 +1106,7 @@
 
         paintActual(single ? changed : null, changedEnd);
 
-        // download labels
-        downloadActualBtn.textContent = "PNG保存（" + cols + "×" + rows + "）";
-        var s = bigScale();
-        downloadBigBtn.textContent =
-          "PNG保存（" + cols * s + "×" + rows * s + "拡大）";
+        updateDownloadLabels();
 
         dataEl.setAttribute("aria-label", "画像データ（" + numberCount() + "個の数字）");
 
@@ -1176,10 +1206,7 @@
       });
 
       /* ---------- download ---------- */
-      function download(scale, filename) {
-        var w = cols * scale;
-        var h = rows * scale;
-        if (w > ACTUAL_MAX_DIM || h > ACTUAL_MAX_DIM || w * h > 268435456) return;
+      function download(w, h, filename) {
         var canvas = document.createElement("canvas");
         canvas.width = w;
         canvas.height = h;
@@ -1217,11 +1244,28 @@
         }, "image/png");
       }
       downloadActualBtn.addEventListener("click", function () {
-        download(1, "manual-display-" + cols + "x" + rows + ".png");
+        download(cols, rows, "manual-display-" + cols + "x" + rows + ".png");
       });
       downloadBigBtn.addEventListener("click", function () {
-        var s = bigScale();
-        download(s, "manual-display-" + cols * s + "x" + rows * s + ".png");
+        var d = bigDims();
+        download(d.w, d.h, "manual-display-" + d.w + "x" + d.h + ".png");
+      });
+      exportSizeInput.addEventListener("input", function () {
+        var v = parsePositiveInt(exportSizeInput.value);
+        if (v !== null && v !== exportSize) {
+          exportSize = v;
+          updateDownloadLabels();
+        }
+      });
+      function commitExportSize() {
+        var v = parsePositiveInt(exportSizeInput.value);
+        if (v !== null) exportSize = v;
+        exportSizeInput.value = String(exportSize);
+        updateDownloadLabels();
+      }
+      exportSizeInput.addEventListener("change", commitExportSize);
+      exportSizeInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); commitExportSize(); }
       });
 
       buildSelectedEditor();
