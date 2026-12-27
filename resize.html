@@ -16,6 +16,13 @@
     color: CanvasText;
   }
   main { max-width: 720px; margin: 0 auto; }
+  #top-link {
+    display: inline-flex; align-items: center;
+    min-height: 40px; padding: 6px 18px; margin-bottom: 16px;
+    color: ButtonText; background: ButtonFace;
+    border: 1px solid GrayText; border-radius: 6px;
+    text-decoration: none;
+  }
   #drop {
     display: flex; align-items: center; justify-content: center;
     min-height: 160px; padding: 16px;
@@ -64,6 +71,7 @@
 </head>
 <body>
 <main>
+  <a id="top-link" href="index.html">トップページ</a>
   <div id="drop" role="button" tabindex="0" aria-label="画像を選ぶ">
     <span id="drop-label">画像を置く</span>
     <img id="preview" alt="" />
