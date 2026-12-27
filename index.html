@@ -430,19 +430,37 @@
         }
         return lines.join("\n");
       }
+      // 実寸保存の寸法。通常表示は横×縦そのまま。
+      // サブピクセル表示は赤・緑・青の縞を1列ずつ出すため横3倍にする
+      // （2×2なら6×2）。画面上の実寸プレビューは横に長くならないまま
+      // （paintActual側で表示幅だけ通常と同じにしている）。
+      function actualDims() {
+        return viewMode === "sub"
+          ? { w: cols * 3, h: rows }
+          : { w: cols, h: rows };
+      }
       function bigDims() {
+        if (viewMode === "sub") {
+          // 1ピクセルを正方形のまま赤・緑・青の縞に分ける。
+          // 縞1本をk列、1ピクセルを3k×3kにすると、赤・緑・青の列数が
+          // 必ず均等になって色が寄らない。kは長い辺が指定サイズに
+          // 一番近くなる整数。指定が小さくてもk=1（1ピクセル3列）まで
+          // 広げるので、縞が平均化されて消えることはない。
+          var unit = 3 * Math.max(cols, rows);
+          var k = Math.max(1, Math.round(exportSize / unit));
+          return { w: cols * 3 * k, h: rows * 3 * k };
+        }
         var m = Math.max(cols, rows);
         return {
           w: Math.max(1, Math.round(exportSize * cols / m)),
           h: Math.max(1, Math.round(exportSize * rows / m))
         };
       }
-      // サブピクセル表示中は、1ピクセルの幅の中で赤・緑・青の3つの縦縞に分かれる。
-      // 実寸表示・実寸保存・拡大保存の外寸は、通常表示と同じ横×縦のまま横に長くならない。
       function updateDownloadLabels() {
         var sub = viewMode === "sub" ? "・サブピクセル" : "";
+        var a = actualDims();
         downloadActualBtn.textContent =
-          "PNG保存（" + cols + "×" + rows + sub + "）";
+          "PNG保存（" + a.w + "×" + a.h + sub + "）";
         var d = bigDims();
         downloadBigBtn.textContent =
           "PNG保存（" + d.w + "×" + d.h + "拡大" + sub + "）";
@@ -1456,30 +1474,17 @@
                 data[o + 1] = pix[i + 1];
                 data[o + 2] = pix[i + 2];
               } else {
-                // サブピクセル表示: 外寸は cols のまま、1ピクセルの幅の中で
-                // 赤・緑・青の縞に分ける。出力1ピクセルが覆う範囲にある縞を
-                // 面積の割合で混ぜるので、どの色の縞も拾い落とさない。
-                // 実寸（w = cols）ではちょうど3縞を覆うので元のRGBに戻る。
-                var s0 = ox * cols * 3 / w;       // 覆う範囲の左端（縞の単位）
-                var s1 = (ox + 1) * cols * 3 / w; // 覆う範囲の右端
-                var span = s1 - s0;
-                // 覆う範囲の縞を面積の割合で混ぜる。中心の縞だけ拾うと、
-                // 倍率によっては緑の縞だけ太くなったり（160→512など）、
-                // 緑の縞を全部拾い落としたり（256→512など）して色が寄るため。
-                var sum = [0, 0, 0];
-                for (var s = Math.floor(s0); s < s1; s++) {
-                  var overlap = Math.min(s1, s + 1) - Math.max(s0, s);
-                  if (overlap <= 0) continue;
-                  var c = s % 3; // 0=赤の縞、1=緑の縞、2=青の縞
-                  var pi = (sy * cols + Math.floor(s / 3)) * 3;
-                  sum[c] += pix[pi + c] * overlap;
-                }
-                // 縞1本分以下を覆うときはその縞の色そのまま、3縞分以上を覆うときは
-                // 元の明るさに戻す（実寸で白が灰色にならないように）
-                var scale = Math.min(3, Math.max(1, span)) / span;
-                data[o] = sum[0] * scale;
-                data[o + 1] = sum[1] * scale;
-                data[o + 2] = sum[2] * scale;
+                // サブピクセル表示: 出力の各列は赤・緑・青のどれか1本の縞だけ。
+                // 保存寸法（actualDims / bigDims）は横が cols*3 の倍数なので、
+                // 縞1本がちょうど同じ列数になり、混ぜ合わせも色の寄りも起きない。
+                // 白ピクセルは赤縞・緑縞・青縞に分かれて残る。
+                var s = Math.min(cols * 3 - 1, Math.floor(ox * cols * 3 / w));
+                var c = s % 3; // 0=赤の縞、1=緑の縞、2=青の縞
+                var pi = (sy * cols + Math.floor(s / 3)) * 3;
+                data[o] = 0;
+                data[o + 1] = 0;
+                data[o + 2] = 0;
+                data[o + c] = pix[pi + c];
               }
               data[o + 3] = 255;
             }
@@ -1501,7 +1506,8 @@
         }, "image/png");
       }
       downloadActualBtn.addEventListener("click", function () {
-        download(cols, rows, "manual-display-" + cols + "x" + rows +
+        var a = actualDims();
+        download(a.w, a.h, "manual-display-" + a.w + "x" + a.h +
           (viewMode === "sub" ? "-subpixel" : "") + ".png");
       });
       downloadBigBtn.addEventListener("click", function () {
