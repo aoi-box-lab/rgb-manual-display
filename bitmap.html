@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>ビットマップ例</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    padding-bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+    font-family: sans-serif;
+    background: Canvas;
+    color: CanvasText;
+  }
+  p { margin: 0 0 16px; }
+  a { display: inline-flex; align-items: center; min-height: 36px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 0;
+  }
+  button {
+    min-width: 96px;
+    min-height: 36px;
+    padding: 6px 14px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:disabled { cursor: default; }
+</style>
+</head>
+<body>
+<p><a href="manual-display.html">手動ディスプレイ</a></p>
+<ul>
+  <li><span>Bad Apple!! 320×180</span><button type="button" data-src="data/bad-apple.txt">コピー</button></li>
+  <li><span>初代マリオ1-1 256×240</span><button type="button" data-src="data/mario.txt">コピー</button></li>
+  <li><span>初代星のカービィ 160×144</span><button type="button" data-src="data/kirby.txt">コピー</button></li>
+</ul>
+<script>
+(function () {
+  var buttons = document.querySelectorAll("button[data-src]");
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        if (document.execCommand("copy")) resolve();
+        else reject(new Error("copy failed"));
+      } catch (e) {
+        reject(e);
+      } finally {
+        ta.remove();
+      }
+    });
+  }
+
+  buttons.forEach(function (button) {
+    var timer = null;
+    button.addEventListener("click", function () {
+      if (button.disabled) return;
+      clearTimeout(timer);
+      button.disabled = true;
+      button.textContent = "コピー中…";
+      fetch(button.getAttribute("data-src"))
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.text();
+        })
+        .then(copyText)
+        .then(function () {
+          button.textContent = "コピーした";
+        })
+        .catch(function () {
+          button.textContent = "失敗";
+        })
+        .then(function () {
+          button.disabled = false;
+          timer = setTimeout(function () {
+            button.textContent = "コピー";
+          }, 2000);
+        });
+    });
+  });
+})();
+</script>
+</body>
+</html>
