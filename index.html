@@ -230,7 +230,7 @@
       .channel.r input[type="range"] { accent-color: #e03131; }
       .channel.g input[type="range"] { accent-color: #2f9e44; }
       .channel.b input[type="range"] { accent-color: #1971c2; }
-      .channel input[type="number"] {
+      .channel input[type="text"] {
         width: 100%;
         min-height: 40px;
         padding: 4px 6px;
@@ -331,6 +331,11 @@
       PRESETS.example.forEach(function (p, i) {
         pix[i * 3] = p[0]; pix[i * 3 + 1] = p[1]; pix[i * 3 + 2] = p[2];
       });
+      // 縮めたときに切り捨てた範囲もセッション中は保持し、戻したら復活させるための控え。
+      // storeCols×storeRows は今までで一番大きい範囲。pix は見えている範囲だけ。
+      var storeCols = cols;
+      var storeRows = rows;
+      var store = new Uint8ClampedArray(pix);
       var viewMode = "pixel"; // "pixel" | "sub"
       var gridOn = true;
       var selectedIndex = 0; // クリックで選んだピクセル
@@ -470,6 +475,36 @@
         return v;
       }
 
+      /* ---------- RGB欄（式も使える。空欄・計算できない入力は元の値に戻す） ---------- */
+      function bindRgbInput(number, pixelIndex, ci) {
+        number.addEventListener("input", function () {
+          if (number.value.trim() === "") return;
+          var v = evalExpr(number.value);
+          if (v === null) return; // 128+ のような式の途中はそのまま
+          var pi = pixelIndex();
+          pix[pi * 3 + ci] = clamp(v);
+          render("editor", pi);
+        });
+        function commit() {
+          var pi = pixelIndex();
+          var v = evalExpr(number.value);
+          if (v !== null) pix[pi * 3 + ci] = clamp(v);
+          render("all", pi); // 空欄・不正なら元の値、式なら答えの数字にそろえる
+        }
+        number.addEventListener("change", commit);
+        number.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); commit(); }
+        });
+      }
+      function makeRgbInput(label) {
+        var number = document.createElement("input");
+        number.type = "text";
+        number.autocomplete = "off";
+        number.spellcheck = false;
+        number.setAttribute("aria-label", label);
+        return number;
+      }
+
       /* ---------- selected pixel editor (表示のすぐ下) ---------- */
       var selRangeInputs = []; // [channel]
       var selNumberInputs = [];
@@ -494,27 +529,14 @@
           range.step = "1";
           range.setAttribute("aria-label", "選択中のピクセル " + ch.name + "（" + ch.letter + "）の強さ");
 
-          var number = document.createElement("input");
-          number.type = "number";
-          number.min = "0";
-          number.max = "255";
-          number.step = "1";
-          number.inputMode = "numeric";
-          number.setAttribute("aria-label", "選択中のピクセル " + ch.name + "（" + ch.letter + "）0から255");
+          var number = makeRgbInput(
+            "選択中のピクセル " + ch.name + "（" + ch.letter + "）0から255（式も使える）");
 
           range.addEventListener("input", function () {
             pix[selectedIndex * 3 + ci] = clamp(range.value);
             render("editor", selectedIndex);
           });
-          number.addEventListener("input", function () {
-            if (number.value === "") return;
-            pix[selectedIndex * 3 + ci] = clamp(number.value);
-            render("editor", selectedIndex);
-          });
-          number.addEventListener("change", function () {
-            pix[selectedIndex * 3 + ci] = clamp(number.value);
-            render("all", selectedIndex);
-          });
+          bindRgbInput(number, function () { return selectedIndex; }, ci);
 
           row.appendChild(letter);
           row.appendChild(range);
@@ -605,28 +627,15 @@
             range.value = String(pix[pi * 3 + ci]);
             range.setAttribute("aria-label", pos + " " + ch.name + "（" + ch.letter + "）の強さ");
 
-            var number = document.createElement("input");
-            number.type = "number";
-            number.min = "0";
-            number.max = "255";
-            number.step = "1";
-            number.inputMode = "numeric";
+            var number = makeRgbInput(
+              pos + " " + ch.name + "（" + ch.letter + "）0から255（式も使える）");
             number.value = String(pix[pi * 3 + ci]);
-            number.setAttribute("aria-label", pos + " " + ch.name + "（" + ch.letter + "）0から255");
 
             range.addEventListener("input", function () {
               pix[pi * 3 + ci] = clamp(range.value);
               render("editor", pi);
             });
-            number.addEventListener("input", function () {
-              if (number.value === "") return;
-              pix[pi * 3 + ci] = clamp(number.value);
-              render("editor", pi);
-            });
-            number.addEventListener("change", function () {
-              pix[pi * 3 + ci] = clamp(number.value);
-              render("all", pi);
-            });
+            bindRgbInput(number, function () { return pi; }, ci);
 
             row.appendChild(letter);
             row.appendChild(range);
@@ -652,19 +661,40 @@
           rowsInput.value = String(rows);
           return false;
         }
+        // 控えは今までで一番大きい範囲まで広げるだけ。縮めても切り捨てない
+        var needCols = Math.max(storeCols, newCols);
+        var needRows = Math.max(storeRows, newRows);
         var next;
+        var nextStore = store;
         try {
-          next = new Uint8ClampedArray(bytes); // 増えた分は0=黒（消灯）から
+          next = new Uint8ClampedArray(bytes);
+          if (needCols !== storeCols || needRows !== storeRows) {
+            nextStore = new Uint8ClampedArray(needCols * needRows * 3);
+          }
         } catch (e) {
           colsInput.value = String(cols);
           rowsInput.value = String(rows);
           return false;
         }
-        var copyCols = Math.min(cols, newCols);
-        var copyRows = Math.min(rows, newRows);
-        for (var y = 0; y < copyRows; y++) {
-          next.set(pix.subarray(y * cols * 3, (y * cols + copyCols) * 3), y * newCols * 3);
+        if (nextStore !== store) {
+          for (var sy = 0; sy < storeRows; sy++) {
+            nextStore.set(store.subarray(sy * storeCols * 3, (sy + 1) * storeCols * 3),
+              sy * needCols * 3);
+          }
         }
+        // 見えている範囲の今の色を控えへ書き戻してから、新しい範囲を控えから読む。
+        // 縮めた分は控えに残り、戻したときにそのまま復活する。
+        // 一度も見えていない分は控えが0のままなので黒（消灯）から始まる。
+        for (var y = 0; y < rows; y++) {
+          nextStore.set(pix.subarray(y * cols * 3, (y + 1) * cols * 3), y * needCols * 3);
+        }
+        for (var ny = 0; ny < newRows; ny++) {
+          next.set(nextStore.subarray(ny * needCols * 3, (ny * needCols + newCols) * 3),
+            ny * newCols * 3);
+        }
+        store = nextStore;
+        storeCols = needCols;
+        storeRows = needRows;
         cols = newCols;
         rows = newRows;
         pix = next;
@@ -1080,11 +1110,13 @@
          数字が足りない分は前の値のまま、多い分は無視する。 */
       dataEl.addEventListener("input", function () {
         var need = numberCount();
-        var re = /-?\d+/g;
+        // 小数12.5や指数1e2も1つの数として読む（2つに割れて以降がずれないように）
+        var re = /-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
         var m;
         var i = 0;
         while (i < need && (m = re.exec(dataEl.value)) !== null) {
-          pix[i] = parseInt(m[0], 10); // Uint8ClampedArrayが0〜255に収める
+          // 12.5は丸めて13。0〜255の外はUint8ClampedArrayが収める
+          pix[i] = Math.round(parseFloat(m[0]));
           i++;
         }
         render("data", 0, Math.ceil(i / 3));
